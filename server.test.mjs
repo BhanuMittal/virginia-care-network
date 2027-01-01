@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {makeServer,validate} from './server.mjs';
+const valid={name:'Preview Test',phone:'804-555-0100',email:'preview@example.com',zip:'23223',preferred:'phone',consent:true,website:''};
+test('validates contacts and rejects invalid consent, numbers, and honeypot',()=>{assert.ok(validate(valid));for(const data of [{...valid,consent:false},{...valid,phone:'bad'},{...valid,website:'bot'},{...valid,email:'bad'},{...valid,zip:'21'},{...valid,preferred:'email',email:''}])assert.equal(validate(data),null)});
+async function run(options,fn){const s=makeServer(options);await new Promise(r=>s.listen(0,'127.0.0.1',r));try{await fn('http://127.0.0.1:'+s.address().port)}finally{await new Promise(r=>s.close(r))}}
+async function post(url,body=valid){return fetch(url+'/api/inquiry',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}
+test('home, privacy page, health, and disabled intake',async()=>run({webhook:''},async base=>{assert.equal((await fetch(base)).status,200);assert.equal((await fetch(base+'/privacy.html')).status,200);assert.equal((await post(base)).status,503);assert.deepEqual(await (await fetch(base+'/healthz')).json(),{ok:true,intakeReady:false})}));
+test('forwards minimal inquiry only to approved endpoint and returns success only on acceptance',async()=>{let captured;await run({webhook:'https://example.com/approved',fetcher:async(u,o)=>{captured=JSON.parse(o.body);return new Response('',{status:200})}},async base=>{assert.equal((await post(base)).status,200);assert.equal(captured.name,valid.name);assert.equal(captured.source,'virginia-care-network-website');assert.equal(captured.website,undefined);assert.equal((await post(base,{...valid,consent:false})).status,400)})});
+test('downstream failure is surfaced instead of false success',async()=>run({webhook:'https://example.com/approved',fetcher:async()=>new Response('',{status:500})},async base=>assert.equal((await post(base)).status,502)));
